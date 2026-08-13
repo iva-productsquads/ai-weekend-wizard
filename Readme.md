@@ -2,6 +2,8 @@
 
 A fun AI agent built with MCP (Model Context Protocol) and Ollama that provides weekend entertainment recommendations, weather info, jokes, and more!
 
+> **This repo now contains two implementations** — the original prototype (below) and a production-oriented SDK rewrite. See [SDK Agent Version](#-sdk-agent-version-new) further down for what changed and how to run it. Full details: [`docs/sdk-migration.md`](docs/sdk-migration.md).
+
 ## 📋 Features
 
 - 🌍 **City Geocoding**: Convert city names to coordinates
@@ -68,8 +70,15 @@ A fun AI agent built with MCP (Model Context Protocol) and Ollama that provides 
 ```
 weekend-wizard/
 ├── .venv/              # Virtual environment
-├── server_fun.py       # MCP server with all tools
-├── agent_fun.py        # AI agent that calls tools
+├── server_fun.py       # MCP server with all tools (shared by both agents)
+├── agent_fun.py        # Original Level 2 agent
+├── sdk-agent/          # NEW — SDK-pattern agent (see below)
+│   ├── agent.py
+│   └── config.py
+├── tests/
+│   └── smoke_test.py   # NEW — smoke tests for the SDK agent
+├── docs/
+│   └── sdk-migration.md  # NEW — full migration writeup
 └── README.md           # This file
 ```
 
@@ -148,6 +157,8 @@ Then update `agent_fun.py`:
 model="llama3.1:8b"  # Instead of mistral:7b
 ```
 
+> **Or, skip this entirely** by using the [SDK agent version](#-sdk-agent-version-new) below, which uses native structured tool calling instead of asking the model to output raw JSON — this class of error doesn't occur there.
+
 ### Issue: Agent doesn't respond
 
 **Solution**: Check debug output. The agent should show:
@@ -187,6 +198,8 @@ r = requests.get(url, params=params, timeout=30)  # Increased to 30s
        return {"result": "data"}
    ```
 3. Restart agent - it will auto-discover the new tool!
+
+(Tools added to `server_fun.py` are picked up automatically by **both** `agent_fun.py` and `sdk-agent/agent.py` — no separate registration needed.)
 
 ### Change LLM Model
 
@@ -245,4 +258,76 @@ Having issues? Check:
 
 ---
 
-**Happy weekend planning! 🎉**
+# 🧙 SDK Agent Version (NEW)
+
+This repo now also includes a production-oriented rewrite of the agent, built around the SDK pattern: a structured toolset, a clear agent loop, and deterministic configuration — instead of a single prompt that tries to do everything.
+
+**It reuses `server_fun.py` exactly as-is.** No tools were reimplemented. The only thing that changed is *how the agent decides to call tools* — the original `agent_fun.py` asks the model to hand-write JSON like `{"action": "...", "args": {...}}` and parses it with `json.loads()`, which is the root cause of the "JSON parsing errors" and "Agent doesn't respond" issues in the Troubleshooting section above. The SDK version uses the model's native structured tool-calling API instead, so that whole class of failure goes away.
+
+Full writeup of what changed, why, tool permissions, context handling, and known limitations: **[`docs/sdk-migration.md`](docs/sdk-migration.md)**
+
+## Quick start — SDK version
+
+### 1. Install
+
+```bash
+pip install mcp ollama openai requests
+```
+
+### 2. Pull a tool-calling-capable model
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+> `mistral:7b` has weak native tool-calling support — that's *why* Level 2 needed the manual JSON workaround in the first place. Use `qwen2.5:7b` or `llama3.1:8b` for the SDK version.
+
+### 3. Configure (optional — defaults work with local Ollama)
+
+To point at your company's Qwen API gateway instead of local Ollama:
+
+```bash
+export LLM_BASE_URL="https://your-company-llm-gateway.example.com/v1"
+export LLM_API_KEY="your-company-api-key"
+export LLM_MODEL="qwen-plus"
+```
+
+### 4. Run
+
+```bash
+# Interactive mode (same UX as agent_fun.py)
+python sdk-agent/agent.py
+
+# Single query
+python sdk-agent/agent.py --query "What's the weather in London?"
+
+# Verbose — see each tool call
+python sdk-agent/agent.py --query "Recommend 3 comedy sitcoms" --verbose
+```
+
+### 5. Run smoke tests
+
+```bash
+python tests/smoke_test.py
+```
+
+Runs 2 real scenarios against the live MCP server: a weather lookup (exercising the `city_to_coords` → `get_weather` chain) and a sitcom recommendation.
+
+## SDK vs Level 2 — repository structure
+
+```
+weekend-wizard/
+├── README.md                    ← this file
+├── agent_fun.py                 ← Level 2 agent (original, untouched)
+├── server_fun.py                ← MCP server, shared by BOTH agents
+│
+├── sdk-agent/                   ← SDK-pattern agent
+│   ├── agent.py                 ← MCP client + native tool-calling loop
+│   └── config.py                ← model, MCP path, iteration limits
+│
+├── tests/
+│   └── smoke_test.py
+│
+└── docs/
+    └── sdk-migration.md         ← full migration guide
+```
